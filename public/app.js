@@ -2804,13 +2804,26 @@ function focusSubscriptionAction(subscriptionId, action) {
     "[data-subscription-id]",
   )].find((item) => item.dataset.subscriptionId === subscriptionId);
   const button = row?.querySelector(`[data-action="${action}"]`);
-  button?.focus();
+  button?.focus({ preventScroll: true });
   if (button) {
     button.classList.add("is-state-changed");
     window.setTimeout(() => {
       button.classList.remove("is-state-changed");
     }, 420);
   }
+}
+
+function updateWatchedButtonInPlace(subscriptionId, subscription) {
+  const row = [...elements.subscriptionList.querySelectorAll(
+    "[data-subscription-id]",
+  )].find((item) => item.dataset.subscriptionId === subscriptionId);
+  const button = row?.querySelector('[data-action="watched"]');
+  if (!button) {
+    return false;
+  }
+  button.outerHTML = updateStatusMarkup(subscription);
+  focusSubscriptionAction(subscriptionId, "watched");
+  return true;
 }
 
 function renderCover(coverUrl, title, seriesId = "") {
@@ -7633,6 +7646,7 @@ elements.subscriptionList.addEventListener("click", async (event) => {
   if (button.dataset.action === "watched") {
     const watched = button.dataset.watched === "true";
     setButtonBusy(button, true, watched ? "标记中…" : "恢复中…");
+    let updated = false;
     try {
       const payload = await requestJson(
         `/api/subscriptions/${encodeURIComponent(subscriptionId)}/watched`,
@@ -7641,12 +7655,30 @@ elements.subscriptionList.addEventListener("click", async (event) => {
           body: JSON.stringify({ watched }),
         },
       );
+      const currentSubscription = appState.dashboard?.subscriptions?.find(
+        (item) => item.id === subscriptionId,
+      );
+      if (currentSubscription) {
+        currentSubscription.hasUnreadUpdate =
+          payload.result?.hasUnreadUpdate === true;
+        if (Object.hasOwn(payload.result || {}, "lastWatchedAt")) {
+          currentSubscription.lastWatchedAt =
+            payload.result.lastWatchedAt || null;
+        }
+        appState.dashboardRefresh.fingerprint =
+          dashboardFingerprint(appState.dashboard);
+        updated = updateWatchedButtonInPlace(
+          subscriptionId,
+          currentSubscription,
+        );
+      }
       showToast(payload.message);
-      await loadDashboard({ silent: true });
-      focusSubscriptionAction(subscriptionId, "watched");
     } catch (error) {
       showToast(error.message, "error");
-      setButtonBusy(button, false);
+    } finally {
+      if (!updated) {
+        setButtonBusy(button, false);
+      }
     }
     return;
   }

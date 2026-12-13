@@ -439,6 +439,20 @@
           detailUrl,
         )}" target="_blank" rel="noopener noreferrer">${escapeHtml(title)}</a>`
       : escapeHtml(title);
+    const introMarkup = intro
+      ? `
+        <button
+          class="discovery-card__intro"
+          type="button"
+          data-action="synopsis"
+          data-series-id="${escapeHtml(item?.seriesId || "")}"
+          aria-label="查看《${escapeHtml(title)}》简介"
+          title="查看完整简介"
+        >
+          ${escapeHtml(intro)}
+        </button>
+      `
+      : "";
 
     return `
       <article class="discovery-card" data-series-id="${escapeHtml(
@@ -447,11 +461,7 @@
         ${coverMarkup(item, title)}
         <div class="discovery-card__body">
           <h3>${titleMarkup}</h3>
-          ${
-            intro
-              ? `<p class="discovery-card__intro">${escapeHtml(intro)}</p>`
-              : ""
-          }
+          ${introMarkup}
           <div class="discovery-card__meta">
             <span class="discovery-card__episodes">${escapeHtml(
               episodeLabel(item),
@@ -496,6 +506,17 @@
         </div>
       `,
     ).join("");
+  }
+
+  function openSynopsis(item) {
+    const title = String(item?.title || "未命名短剧").trim() || "未命名短剧";
+    const tags = Array.isArray(item?.tags) ? item.tags : [];
+    window.SynopsisDialog?.open({
+      title,
+      synopsis: item?.intro,
+      detailUrl: item?.detailUrl,
+      meta: [episodeLabel(item), ...tags],
+    });
   }
 
   function emptyMarkup({ error = false, message = "" } = {}) {
@@ -1252,7 +1273,16 @@
     if (!action) {
       return;
     }
-    if (action.dataset.action === "toggle") {
+    if (action.dataset.action === "synopsis") {
+      const item = state.items.find(
+        (candidate) =>
+          String(candidate?.seriesId || "") ===
+          String(action.dataset.seriesId || ""),
+      );
+      if (item) {
+        openSynopsis(item);
+      }
+    } else if (action.dataset.action === "toggle") {
       const item = state.items.find(
         (candidate) =>
           String(candidate?.seriesId || "") ===

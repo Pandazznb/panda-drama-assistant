@@ -91,6 +91,10 @@ const STATIC_FILES = new Map([
     { file: "cover-image.js", type: "text/javascript; charset=utf-8" },
   ],
   [
+    "/synopsis-dialog.js",
+    { file: "synopsis-dialog.js", type: "text/javascript; charset=utf-8" },
+  ],
+  [
     "/logs.js",
     { file: "logs.js", type: "text/javascript; charset=utf-8" },
   ],

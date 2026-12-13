@@ -811,7 +811,7 @@ test("cover cache endpoint serves immutable images and retries without caching e
 
   const workerResponse = await fetch(`${harness.origin}/sw.js`);
   const worker = await workerResponse.text();
-  assert.match(worker, /shell-v82/);
+  assert.match(worker, /shell-v85/);
   assert.match(worker, /"\/cover-image\.js"/);
 });
 
@@ -2251,7 +2251,9 @@ test("rankings pages are served from the application shell", async (t) => {
     const response = await fetch(`${harness.origin}${pathname}`);
     assert.equal(response.status, 200);
     assert.match(response.headers.get("content-type"), /^text\/html/);
-    assert.match(await response.text(), /红果榜单/);
+    const page = await response.text();
+    assert.match(page, /红果榜单/);
+    assert.match(page, /<script src="\/synopsis-dialog\.js" defer><\/script>/);
   }
 
   const scriptResponse = await fetch(`${harness.origin}/rankings.js`);
@@ -2265,6 +2267,16 @@ test("rankings pages are served from the application shell", async (t) => {
   assert.match(script, /正在追更/);
   assert.match(script, /取消中…/);
   assert.match(script, /markTracked\(seriesId, error\.subscriptionId\)/);
+
+  const synopsisResponse = await fetch(
+    `${harness.origin}/synopsis-dialog.js`,
+  );
+  assert.equal(synopsisResponse.status, 200);
+  assert.match(
+    synopsisResponse.headers.get("content-type"),
+    /^text\/javascript/,
+  );
+  assert.match(await synopsisResponse.text(), /showModal\(\)/);
 });
 
 test("calendar page is served and linked from every primary page", async (t) => {
@@ -2640,7 +2652,9 @@ test("filters pages and script are served from the application shell", async (t)
     const response = await fetch(`${harness.origin}${pathname}`);
     assert.equal(response.status, 200);
     assert.match(response.headers.get("content-type"), /^text\/html/);
-    assert.match(await response.text(), /找剧/);
+    const page = await response.text();
+    assert.match(page, /找剧/);
+    assert.match(page, /<script src="\/synopsis-dialog\.js" defer><\/script>/);
   }
 
   const scriptResponse = await fetch(`${harness.origin}/filters.js`);

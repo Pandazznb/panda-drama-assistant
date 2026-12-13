@@ -1,5 +1,5 @@
 const CACHE_PREFIX = "panda-drama-assistant-";
-const CACHE_NAME = `${CACHE_PREFIX}shell-v82`;
+const CACHE_NAME = `${CACHE_PREFIX}shell-v85`;
 const APP_SHELL = [
   "/",
   "/index.html",
@@ -18,6 +18,7 @@ const APP_SHELL = [
   "/calendar.css",
   "/theme.js",
   "/cover-image.js",
+  "/synopsis-dialog.js",
   "/pwa.js",
   "/app.js",
   "/logs.js",

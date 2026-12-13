@@ -359,7 +359,18 @@
       : "";
     const description = String(item?.description || "").trim();
     const descriptionMarkup = description
-      ? `<p class="ranking-item__description">${escapeHtml(description)}</p>`
+      ? `
+        <button
+          class="ranking-item__description"
+          type="button"
+          data-action="synopsis"
+          data-series-id="${escapeHtml(item?.seriesId || "")}"
+          aria-label="查看《${escapeHtml(title)}》简介"
+          title="查看完整简介"
+        >
+          ${escapeHtml(description)}
+        </button>
+      `
       : "";
     const metricPills = [
       {
@@ -477,6 +488,23 @@
         </div>
       `,
     ).join("");
+  }
+
+  function openSynopsis(item) {
+    const title = String(item?.title || "未命名短剧").trim() || "未命名短剧";
+    const status = statusMeta(item?.status);
+    const categories = Array.isArray(item?.categories) ? item.categories : [];
+    window.SynopsisDialog?.open({
+      title,
+      synopsis: item?.description,
+      detailUrl: item?.detailUrl,
+      meta: [
+        episodeLabel(item),
+        item?.metricText,
+        status?.label,
+        ...categories,
+      ],
+    });
   }
 
   function emptyMarkup({ error = false, message = "" } = {}) {
@@ -1105,6 +1133,17 @@
     const target = event.target instanceof Element ? event.target : null;
     const action = target?.closest("[data-action]");
     if (!action) {
+      return;
+    }
+    if (action.dataset.action === "synopsis") {
+      const item = state.items.find(
+        (candidate) =>
+          String(candidate?.seriesId || "") ===
+          String(action.dataset.seriesId || ""),
+      );
+      if (item) {
+        openSynopsis(item);
+      }
       return;
     }
     if (action.dataset.action === "retry") {
