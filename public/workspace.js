@@ -10,7 +10,7 @@ export function createLibrary({
 }) {
   const controls = document.querySelector("#library-controls");
   controls.innerHTML =
-    '<select aria-label="追更分组"></select><select aria-label="排序"><option>最近更新</option><option>即将更新</option><option>最近添加</option><option>未看最多</option></select><button type="button">批量管理</button><button type="button" data-center="tasks">任务中心</button>';
+    '<select aria-label="追更分组"></select><select aria-label="排序"><option>最近更新</option><option>即将更新</option><option>最近添加</option></select><button type="button">批量管理</button><button type="button" data-center="tasks">任务中心</button>';
   const [groups, sort, manage] = controls.children;
   const dialog = document.createElement("dialog");
   dialog.className = "work-panel";
@@ -25,17 +25,6 @@ export function createLibrary({
   const reload = () => loadDashboard({ silent: true });
   const error = (e) => showToast(e.message, "error");
   const matches = (s) => !groups.value || groups.value === s.watchGroup;
-  const unseen = (s) =>
-    s.seasons.reduce(
-      (n, x) =>
-        n +
-        Math.max(
-          0,
-          (x.highWaterEpisodeCount || x.episodeCount || 0) -
-            (s.watchedEpisodes?.[x.seriesId] || 0),
-        ),
-      0,
-    );
   const dates = new WeakMap();
   function next(s) {
     if (!dates.has(s) || dates.get(s) <= Date.now()) {
@@ -108,28 +97,13 @@ export function createLibrary({
     };
   }
   function edit(s) {
-    const labels = s.seasons
-      .map(
-        (x) =>
-          "<label>" +
-          esc(x.title) +
-          '<input type="number" min="0" max="' +
-          (x.highWaterEpisodeCount || x.episodeCount || 0) +
-          '" value="' +
-          (s.watchedEpisodes[x.seriesId] || 0) +
-          '"> / ' +
-          (x.highWaterEpisodeCount || x.episodeCount || 0) +
-          " 集</label>",
-      )
-      .join("");
     open(
       s.title,
       '<form><label>分组<input name="group" maxlength="32" value="' +
         esc(s.watchGroup) +
         '"></label><label><input type="checkbox" name="pin" ' +
         (s.pinned ? "checked" : "") +
-        ">置顶</label><h4>各季已看集数</h4>" +
-        labels +
+        ">置顶</label>" +
         "<h4>通知渠道（不选则跟随全局）</h4>" +
         channels()
           .map(
@@ -148,7 +122,6 @@ export function createLibrary({
     dialog.querySelector("form").onsubmit = async (e) => {
       e.preventDefault();
       const f = e.target;
-      const counts = [...f.querySelectorAll("[type=number]")];
       try {
         await post({
           action: "edit",
@@ -156,9 +129,6 @@ export function createLibrary({
           watchGroup: f.group.value,
           pinned: f.pin.checked,
           deliveryIds: new FormData(f).getAll("channel"),
-          watchedEpisodes: Object.fromEntries(
-            s.seasons.map((x, i) => [x.seriesId, Number(counts[i].value)]),
-          ),
         });
         dialog.close();
         await reload();
@@ -260,8 +230,6 @@ export function createLibrary({
           return next(a) - next(b);
         case 2:
           return Date.parse(b.createdAt) - Date.parse(a.createdAt);
-        case 3:
-          return unseen(b) - unseen(a);
         default:
           return 0;
       }
@@ -274,21 +242,11 @@ export function createLibrary({
           : null;
     },
     row(s) {
+      const label = countdown(s);
+      if (!s.watchGroup && !label) return "";
       return (
-        '<div class="series-progress"><button type="button" data-edit-series="' +
-        esc(s.id) +
-        '">' +
-        (Object.keys(s.watchedEpisodes).length
-          ? "未看 " + unseen(s) + " 集"
-          : "观看进度") +
-        "</button> " +
-        esc(s.watchGroup) +
-        ' <span data-countdown="' +
-        esc(s.id) +
-        '">' +
-        countdown(s) +
-        "</span>" +
-        "</div>"
+        '<div class="series-schedule">' + esc(s.watchGroup) +
+        ' <span data-countdown="' + esc(s.id) + '">' + label + "</span></div>"
       );
     },
     refreshDates() {

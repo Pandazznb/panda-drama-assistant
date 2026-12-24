@@ -53,7 +53,7 @@ async function setup(t) {
     get: async (path = "/api/workspace") => (await fetch(url + path)).json(),
   };
 }
-test("workspace watch progress, delta, tracked index and backup restore", async (t) => {
+test("workspace grouping, delta, tracked index and backup restore", async (t) => {
   const { store, post, get } = await setup(t);
   assert.equal((await store.tracked()).get(seriesId), "sub_test");
   const before = await get("/api/state");
@@ -69,7 +69,10 @@ test("workspace watch progress, delta, tracked index and backup restore", async 
   });
   const after = await get(delta);
   assert.deepEqual(after.order, ["sub_test"]);
-  assert.equal(after.subscriptions[0].watchedEpisodes[seriesId], 5);
+  assert.equal(after.subscriptions[0].watchGroup, "想看");
+  assert.equal(after.subscriptions[0].pinned, true);
+  assert.equal(after.subscriptions[0].watchedEpisodes, undefined);
+  assert.deepEqual((await store.read()).subscriptions[0].watchedEpisodes, {});
   const exported = await post("export");
   assert.ok(!exported.settings);
   await post("restore", { name });

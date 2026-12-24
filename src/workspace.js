@@ -231,17 +231,6 @@ export function workspace(service, imageCache, jobs, sync) {
               s.deliveryIds = state.settings.notifications.items
                 .filter((i) => b.deliveryIds?.includes(i.id))
                 .map((i) => i.id);
-              for (const x of s.seasons) {
-                const n = b.watchedEpisodes?.[x.seriesId];
-                if (n === undefined) continue;
-                if (
-                  !Number.isSafeInteger(n) ||
-                  n < 0 ||
-                  n > (x.highWaterEpisodeCount || x.episodeCount || 0)
-                )
-                  invalid("观看集数超出范围");
-                s.watchedEpisodes[x.seriesId] = n;
-              }
             }
           }
         });

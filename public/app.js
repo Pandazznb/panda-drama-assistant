@@ -3420,6 +3420,9 @@ function renderSubscription(subscription, index) {
           <button class="text-button" type="button" data-action="add-season">
             ${icon("list-plus")}<span>追加同系列季</span>
           </button>
+          <button class="text-button" type="button" data-edit-series="${escapeHtml(subscription.id)}">
+            ${icon("settings")}<span>追更设置</span>
+          </button>
           <button
             class="text-button subscription-status-button"
             type="button"

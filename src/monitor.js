@@ -2834,7 +2834,6 @@ export class ReminderService {
             : null,
         pinned: subscription.pinned,
         watchGroup: subscription.watchGroup,
-        watchedEpisodes: subscription.watchedEpisodes,
         deliveryIds: subscription.deliveryIds,
         lastWatchedAt: subscription.lastWatchedAt,
         createdAt: subscription.createdAt,

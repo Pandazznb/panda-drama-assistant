@@ -811,7 +811,7 @@ test("cover cache endpoint serves immutable images and retries without caching e
 
   const workerResponse = await fetch(`${harness.origin}/sw.js`);
   const worker = await workerResponse.text();
-  assert.match(worker, /shell-v88/);
+  assert.match(worker, /shell-v89/);
   assert.ok(worker.includes('/workspace.js'));
   assert.match(worker, /"\/cover-image\.js"/);
 });
