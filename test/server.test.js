@@ -811,8 +811,25 @@ test("cover cache endpoint serves immutable images and retries without caching e
 
   const workerResponse = await fetch(`${harness.origin}/sw.js`);
   const worker = await workerResponse.text();
-  assert.match(worker, /shell-v85/);
+  assert.match(worker, /shell-v88/);
+  assert.ok(worker.includes('/workspace.js'));
   assert.match(worker, /"\/cover-image\.js"/);
+});
+
+test("shared assets compress and revalidate without transferring the body", async (t) => {
+  const { origin } = await startHarness(t);
+  const url = origin + '/styles.css';
+  const first = await fetch(url, { headers: { 'accept-encoding': 'gzip' } });
+  assert.equal(first.headers.get('content-encoding'), 'gzip');
+  const style = await first.text();
+  const etag = first.headers.get('etag');
+  assert.ok(etag);
+  const repeat = await fetch(url, { headers: { 'if-none-match': etag } });
+  assert.equal(repeat.status, 304);
+  assert.equal(await repeat.text(), '');
+  const plain = await fetch(url, { headers: { 'accept-encoding': 'gzip;q=0' } });
+  assert.equal(plain.headers.get('content-encoding'), null);
+  assert.equal(await plain.text(), style);
 });
 
 test("home title follows the authenticated access username", async () => {
@@ -2217,16 +2234,16 @@ test("rankings API marks series already present in any tracked season", async (t
     },
   };
   const harness = await startHarness(t, { rankingService });
-  harness.service.getDashboard = async () => ({
-    subscriptions: [
-      {
-        id: "sub_ranking",
-        seasons: [
-          { seriesId: "7694653385668037999" },
-          { seriesId: "7694653385668037657" },
-        ],
-      },
-    ],
+  await harness.service.store.mutate((state) => {
+    state.subscriptions = [
+        {
+          id: "sub_ranking",
+          seasons: [
+            { seriesId: "7694653385668037999" },
+            { seriesId: "7694653385668037657" },
+          ],
+        },
+      ];
   });
 
   const response = await fetch(
@@ -2485,19 +2502,20 @@ test("catalog API passes detailed filters and tracked series IDs", async (t) => 
     },
   };
   const harness = await startHarness(t, { catalogService });
-  harness.service.getDashboard = async () => ({
-    subscriptions: [
-      {
-        id: "sub_discovery",
-        seasons: [
-          { seriesId: "7694653385668037301" },
-          { seriesId: "7694653385668037302" },
-        ],
-      },
-      {
-        seasons: [{ seriesId: "7694653385668037303" }],
-      },
-    ],
+  await harness.service.store.mutate((state) => {
+    state.subscriptions = [
+        {
+          id: "sub_discovery",
+          seasons: [
+            { seriesId: "7694653385668037301" },
+            { seriesId: "7694653385668037302" },
+          ],
+        },
+        {
+          id: "sub_other",
+          seasons: [{ seriesId: "7694653385668037303" }],
+        },
+      ];
   });
 
   const response = await fetch(
@@ -2559,16 +2577,16 @@ test("discovery API passes official filters and marks any tracked season", async
     },
   };
   const harness = await startHarness(t, { appDiscoveryService });
-  harness.service.getDashboard = async () => ({
-    subscriptions: [
-      {
-        id: "sub_discovery",
-        seasons: [
-          { seriesId: "7694653385668037301" },
-          { seriesId: "7694653385668037302" },
-        ],
-      },
-    ],
+  await harness.service.store.mutate((state) => {
+    state.subscriptions = [
+        {
+          id: "sub_discovery",
+          seasons: [
+            { seriesId: "7694653385668037301" },
+            { seriesId: "7694653385668037302" },
+          ],
+        },
+      ];
   });
 
   const response = await fetch(

@@ -1,5 +1,6 @@
 const CACHE_PREFIX = "panda-drama-assistant-";
-const CACHE_NAME = `${CACHE_PREFIX}shell-v85`;
+const CACHE_NAME = `${CACHE_PREFIX}shell-v88`;
+const COVER_CACHE = CACHE_PREFIX + 'covers-v1';
 const APP_SHELL = [
   "/",
   "/index.html",
@@ -21,6 +22,7 @@ const APP_SHELL = [
   "/synopsis-dialog.js",
   "/pwa.js",
   "/app.js",
+  "/workspace.js",
   "/logs.js",
   "/calendar-events.js",
   "/calendar-filters.js",
@@ -57,7 +59,7 @@ self.addEventListener("activate", (event) => {
           cacheNames
             .filter(
               (cacheName) =>
-                cacheName.startsWith(CACHE_PREFIX) &&
+                cacheName.startsWith(CACHE_PREFIX) && cacheName !== COVER_CACHE &&
                 cacheName !== CACHE_NAME,
             )
             .map((cacheName) => caches.delete(cacheName)),
@@ -67,16 +69,18 @@ self.addEventListener("activate", (event) => {
   );
 });
 
-async function networkFirst(request) {
-  const cache = await caches.open(CACHE_NAME);
+async function networkFirst(event) {
+  const { request } = event;
 
   try {
     const response = await fetch(request);
-    if (response.ok && response.type === "basic") {
-      await cache.put(request, response.clone());
+    if (response.ok && response.type === "basic" && !response.redirected) {
+      const copy = response.clone();
+      event.waitUntil(caches.open(CACHE_NAME).then(cache => cache.put(request, copy)).catch(() => {}));
     }
     return response;
   } catch {
+    const cache = await caches.open(CACHE_NAME);
     const cachedResponse = await cache.match(request, {
       ignoreSearch: request.mode === "navigate",
     });
@@ -98,6 +102,28 @@ async function networkFirst(request) {
   }
 }
 
+async function coverFirst(event, url) {
+  const refresh = url.searchParams.has('refresh');
+  const cache = await caches.open(COVER_CACHE).catch(() => null);
+  if (!cache) return fetch(event.request);
+  const id = url.searchParams.get('seriesId');
+  if (id) url.searchParams.delete('url');
+  url.searchParams.delete('refresh');
+  url.searchParams.delete('v');
+  url.searchParams.sort();
+  const key = url.href;
+  if (!refresh) {
+    const cached = await cache.match(key).catch(() => null);
+    if (cached) return cached;
+  }
+  const response = await fetch(event.request);
+  if (response.status === 200 && response.headers.get('content-type') === 'image/webp') {
+    const copy = response.clone();
+    event.waitUntil(cache.put(key, copy).catch(() => {}));
+  }
+  return response;
+}
+
 self.addEventListener("fetch", (event) => {
   const { request } = event;
   if (request.method !== "GET") {
@@ -105,12 +131,17 @@ self.addEventListener("fetch", (event) => {
   }
 
   const url = new URL(request.url);
+  if (url.origin === self.location.origin && url.pathname === '/api/covers' &&
+      request.destination === 'image' && url.searchParams.get('thumb') === '1') {
+    event.respondWith(coverFirst(event, url));
+    return;
+  }
   if (
     url.origin !== self.location.origin ||
-    url.pathname.startsWith("/api/")
+    url.pathname.startsWith("/api/") || url.pathname.startsWith('/calendar-feed/')
   ) {
     return;
   }
 
-  event.respondWith(networkFirst(request));
+  event.respondWith(networkFirst(event));
 });

@@ -1,5 +1,7 @@
 import fs from "node:fs/promises";
 import http from "node:http";
+import { gzip } from "node:zlib";
+import { promisify } from "node:util";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -14,6 +16,7 @@ import { AppDiscoveryService } from "./src/app-discovery.js";
 import { CatalogService } from "./src/catalog.js";
 import { ImageCache } from "./src/image-cache.js";
 import { ReminderService } from "./src/monitor.js";
+import { workspace, calendarFeed } from './src/workspace.js';
 import { RankingsService } from "./src/rankings.js";
 import { UpstreamRequestScheduler } from "./src/request-scheduler.js";
 import { ScreenshotImportService } from "./src/screenshot-import.js";
@@ -81,6 +84,10 @@ const STATIC_FILES = new Map([
   [
     "/theme.js",
     { file: "theme.js", type: "text/javascript; charset=utf-8" },
+  ],
+  [
+    "/workspace.js",
+    { file: "workspace.js", type: "text/javascript; charset=utf-8" },
   ],
   [
     "/app.js",
@@ -201,13 +208,32 @@ function securityHeaders(contentType) {
   };
 }
 
+const compress = promisify(gzip);
+function acceptsGzip(request) {
+  return (request.headers['accept-encoding'] || '').split(',').some(token => {
+    const [name, quality] = token.trim().toLowerCase().split(';');
+    return name === 'gzip' && (!quality || Number(quality.trim().split('=')[1]) > 0);
+  });
+}
+
 function sendJson(response, statusCode, body, extraHeaders = {}) {
-  response.writeHead(statusCode, {
+  const json = JSON.stringify(body);
+  const headers = {
     ...securityHeaders("application/json; charset=utf-8"),
     "cache-control": "no-store",
     ...extraHeaders,
-  });
-  response.end(JSON.stringify(body));
+  };
+  if (json?.length >= 4096 && acceptsGzip(response.req)) {
+    gzip(json, {level: 3}, (error, bytes) => {
+      if (response.destroyed) return;
+      if (!error) headers['content-encoding'] = 'gzip';
+      response.writeHead(statusCode, headers);
+      response.end(error ? json : bytes);
+    });
+    return;
+  }
+  response.writeHead(statusCode, headers);
+  response.end(json);
 }
 
 function sendRedirect(response, location) {
@@ -342,7 +368,7 @@ function sendError(response, error) {
   );
 }
 
-async function readJsonBody(request) {
+async function readJsonBody(request, limit = MAX_JSON_BYTES) {
   const contentType = String(request.headers["content-type"] || "");
   if (!contentType.toLowerCase().startsWith("application/json")) {
     const error = new Error("请求必须使用 application/json。");
@@ -352,7 +378,7 @@ async function readJsonBody(request) {
   }
 
   const contentLength = Number(request.headers["content-length"] || 0);
-  if (contentLength > MAX_JSON_BYTES) {
+  if (contentLength > limit) {
     const error = new Error("请求内容过大。");
     error.statusCode = 413;
     error.code = "PAYLOAD_TOO_LARGE";
@@ -369,7 +395,7 @@ async function readJsonBody(request) {
         return;
       }
       size += chunk.length;
-      if (size > MAX_JSON_BYTES) {
+      if (size > limit) {
         settled = true;
         const error = new Error("请求内容过大。");
         error.statusCode = 413;
@@ -468,18 +494,36 @@ async function serveStatic(pathname, response) {
   }
 
   try {
-    const content = await fs.readFile(filePath);
-    response.writeHead(200, {
+    const stat = await fs.stat(filePath);
+    const tag = 'W/"' + stat.size + '-' + stat.mtimeMs + '"';
+    const headers = {
       ...securityHeaders(entry.type),
       "cache-control": "no-cache",
-      "content-length": content.length,
+      etag: tag,
+      vary: 'Accept-Encoding',
       ...(pathname === "/sw.js"
         ? { "service-worker-allowed": "/" }
         : {}),
-    });
+    };
+    const request = response.req;
+    if (request.headers['if-none-match'] === tag) {
+      response.writeHead(304, headers);
+      response.end();
+      return true;
+    }
+    if (entry.tag !== tag) {
+      entry.tag = tag;
+      entry.raw = fs.readFile(filePath);
+      entry.compressed = null;
+    }
+    const encode = stat.size > 1024 && !entry.type.startsWith('image/png') && acceptsGzip(request);
+    if (encode) headers['content-encoding'] = 'gzip';
+    const content = await (encode ? (entry.compressed ??= entry.raw.then(data => compress(data))) : entry.raw);
+    response.writeHead(200, {...headers, 'content-length':content.length});
     response.end(content);
     return true;
   } catch (error) {
+    entry.tag = null;
     if (error?.code === "ENOENT") {
       return false;
     }
@@ -673,27 +717,6 @@ function loggedSettingsFields(body) {
     .filter(Boolean);
 }
 
-function trackedSubscriptionsFromDashboard(dashboard) {
-  const tracked = new Map();
-  for (const subscription of Array.isArray(dashboard?.subscriptions)
-    ? dashboard.subscriptions
-    : []) {
-    for (const season of Array.isArray(subscription?.seasons)
-      ? subscription.seasons
-      : []) {
-      const seriesId = String(season?.seriesId || "");
-      if (seriesId && !tracked.has(seriesId)) {
-        tracked.set(seriesId, String(subscription?.id || ""));
-      }
-    }
-  }
-  return tracked;
-}
-
-function trackedSeriesIdsFromDashboard(dashboard) {
-  return new Set(trackedSubscriptionsFromDashboard(dashboard).keys());
-}
-
 function applyTrackedSubscriptions(items, trackedSubscriptions) {
   return (Array.isArray(items) ? items : []).map((item) => {
     const seriesId = String(item?.seriesId || "");
@@ -728,6 +751,10 @@ export function createRequestHandler(
   let screenshotImportJob = null;
   let accountImportJob = null;
   let accountSyncJob = null;
+  const tools = workspace(service,imageCache,()=>[['检查更新',batchCheckJob],['截图导入',screenshotImportJob],['账号导入',accountImportJob],['账号同步',accountSyncJob]],accountSyncService);
+  const tracked = () => service.store.tracked();
+  const instance = Date.now().toString(36);
+  let previousState;
 
   function operationJobSnapshot(job) {
     if (!job) {
@@ -993,6 +1020,17 @@ export function createRequestHandler(
     try {
       const url = new URL(request.url || "/", "http://localhost");
       const pathname = url.pathname;
+      // Public scripts and styles need no database work. HTML still goes through authorization.
+      const asset = STATIC_FILES.get(pathname);
+      if (request.method === 'GET' && asset && !asset.type.startsWith('text/html') && await serveStatic(pathname, response)) return;
+      if (request.method==='GET' && pathname.startsWith('/calendar-feed/')) {
+        const key=(await service.store.read()).settings.automation.feed;
+        if(!key || pathname!=='/calendar-feed/'+key+'.ics') {sendJson(response,404,{ok:false});return}
+        const feed=calendarFeed((await service.getDashboard()).subscriptions);
+        response.writeHead(200,{'content-type':'text/calendar; charset=utf-8','cache-control':'private, no-store'});
+        response.end(feed);
+        return;
+      }
       const access = await accessAuth.authorization(request);
 
       if (
@@ -1198,6 +1236,10 @@ export function createRequestHandler(
         return;
       }
 
+      if(pathname==='/api/workspace' && ['GET','POST'].includes(request.method)){
+        sendJson(response,200,request.method==='GET'?await tools.status():await tools.command(await readJsonBody(request,16*1024*1024)));
+        return;
+      }
       if (request.method === "GET" && pathname === "/api/logs") {
         const offset = Math.max(
           0,
@@ -1208,7 +1250,9 @@ export function createRequestHandler(
           Number.parseInt(url.searchParams.get("limit") || "200", 10) ||
           200;
         const limit = Math.min(500, Math.max(1, requestedLimit));
-        const page = await eventLog.readPage({ offset, limit });
+        const from = Date.parse(url.searchParams.get('from')+'T00:00:00+08:00');
+        const until = Date.parse(url.searchParams.get('until')+'T00:00:00+08:00');
+        const page = await eventLog.readPage({ offset, limit, from, until });
         sendJson(response, 200, {
           ok: true,
           ...page,
@@ -1297,20 +1341,39 @@ export function createRequestHandler(
           url: url.searchParams.get("url") || "",
           seriesId: url.searchParams.get("seriesId") || "",
           refresh: url.searchParams.get("refresh") === "1",
+          ...(url.searchParams.get('thumb') === '1' ? {thumb:true} : {}),
         });
         sendCoverImage(response, request, image);
         return;
       }
 
       if (request.method === "GET" && pathname === "/api/state") {
-        sendJson(response, 200, await service.getDashboard());
+        const since = url.searchParams.get('since');
+        const now = Date.now();
+        const expired = service.store.state.discoveryReminders.filter(r => Date.parse(r.expiresAt) <= now).length;
+        const version = [instance, service.store.revision(), service.checking,
+          service.nextCheckAt, expired, Math.floor((now+28800000)/86400000)].join('.');
+        if (since && since === version && previousState?.version === version) {
+          sendJson(response, 200, { unchanged: true });
+          return;
+        }
+        const dashboard = await service.getDashboard();
+        for (const subscription of dashboard.subscriptions) {
+          imageCache.rememberSources?.(subscription.seasons);
+          imageCache.rememberSources?.(subscription.discovery?.unpublishedSeasons);
+        }
+        const snapshot = { ...dashboard, version };
+        if (since && since === previousState?.version) {
+          const old = new Map(previousState.subscriptions.map(item => [item.id, JSON.stringify(item)]));
+          sendJson(response, 200, { ...snapshot, order: dashboard.subscriptions.map(item => item.id),
+            subscriptions: dashboard.subscriptions.filter(item => JSON.stringify(item) !== old.get(item.id)) });
+        } else sendJson(response, 200, snapshot);
+        previousState = snapshot;
         return;
       }
 
       if (request.method === "GET" && pathname === "/api/catalog") {
-        const dashboard = await service.getDashboard();
-        const trackedSubscriptions =
-          trackedSubscriptionsFromDashboard(dashboard);
+        const trackedSubscriptions = await tracked();
         const catalog = await catalogService.getCatalog({
           contentType: url.searchParams.get("contentType") || "human",
           cursor: url.searchParams.get("cursor"),
@@ -1325,6 +1388,7 @@ export function createRequestHandler(
           force: url.searchParams.get("refresh") === "1",
           trackedSeriesIds: new Set(trackedSubscriptions.keys()),
         });
+        imageCache.rememberSources?.(catalog.items);
         sendJson(response, 200, {
           ...catalog,
           items: applyTrackedSubscriptions(
@@ -1340,15 +1404,15 @@ export function createRequestHandler(
         pathname === "/api/catalog/discovery"
       ) {
         const body = (await readJsonBody(request)) || {};
-        const [dashboard, discovery] = await Promise.all([
-          service.getDashboard(),
+        const [trackedSubscriptions, discovery] = await Promise.all([
+          tracked(),
           appDiscoveryService.getDiscovery({
             selection: body.selection || {},
             cursor: body.cursor ?? null,
+            ...(body.refresh === true ? { force: true } : {}),
           }),
         ]);
-        const trackedSubscriptions =
-          trackedSubscriptionsFromDashboard(dashboard);
+        imageCache.rememberSources?.(discovery.items);
         sendJson(response, 200, {
           ...discovery,
           items: applyTrackedSubscriptions(
@@ -1365,12 +1429,12 @@ export function createRequestHandler(
           type: url.searchParams.get("type") || "hot",
           force: url.searchParams.get("refresh") === "1",
         });
-        const dashboard = await service.getDashboard();
+        imageCache.rememberSources?.(rankings.items);
         sendJson(response, 200, {
           ...rankings,
           items: applyTrackedSubscriptions(
             rankings.items,
-            trackedSubscriptionsFromDashboard(dashboard),
+            await tracked(),
           ),
         });
         return;

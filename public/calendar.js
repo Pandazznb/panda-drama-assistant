@@ -841,6 +841,10 @@ import { filterCalendarEntries } from "./calendar-filters.js";
           season,
           todayDateKey: calendarTodayKey,
         });
+        const midnight = Date.parse(calendarTodayKey+'T00:00:00+08:00');
+        const due = buildSeasonUpdateSchedule({season, todayDateKey:calendarTodayKey, now:new Date(midnight-1),forecastDays:1})[0];
+        if(due?.dateKey===calendarTodayKey && due.timeKnown && Date.parse(due.occurredAt)<=Date.now() &&
+          ![season.lastEpisodeChangedAt,season.firstVisibleTime].some(t=>Date.parse(t)>=midnight)) schedule.unshift({...due,overdue:true});
         for (const occurrence of schedule) {
           const seasonTitle =
             season.title || subscription.firstSeasonTitle || seriesTitle;
@@ -865,6 +869,7 @@ import { filterCalendarEntries } from "./calendar-filters.js";
             expectedText: `官方更新规则：${occurrence.ruleText}`,
             source: "update-rule",
             estimated: true,
+            overdue: occurrence.overdue,
             scheduleTimeKnown: occurrence.timeKnown,
             scheduleTimeLabel: occurrence.timeLabel,
             confirmedTotalEpisodeCount:
@@ -1339,6 +1344,8 @@ import { filterCalendarEntries } from "./calendar-filters.js";
   }
 
   function timelineDateKeys(entryIndex, today, selectedDate) {
+    const range = document.querySelector('#quick-range').value;
+    if (range) return [...entryIndex.keys()].sort().filter(key => range==='week' ? key>=today && key<=addDays(today,6) : key===addDays(today,range==='today'?0:1));
     const selectedWeekStart = startOfWeek(selectedDate);
     const currentWeekStart = startOfWeek(today);
     const datedKeys = [...entryIndex.keys()].sort();
@@ -1445,6 +1452,7 @@ import { filterCalendarEntries } from "./calendar-filters.js";
           )}这一周的更新`
         : "本周及未来有更新的日期",
     );
+    let coverIndex = 0;
     elements.weekTimeline.innerHTML = visibleTimelineDates
       .map((dateKey) => {
         const bucket = bucketForDate(entryIndex, dateKey);
@@ -1472,7 +1480,7 @@ import { filterCalendarEntries } from "./calendar-filters.js";
               <span>${WEEKDAY_NAMES[dayOfWeek(dateKey)]} · ${countLabel}</span>
             </div>
             <div class="calendar-week-timeline__entries">
-              ${bucket.entries.map(entryCardHtml).join("")}
+              ${bucket.entries.map(entry => entryCardHtml(entry, coverIndex++)).join("")}
             </div>
           </section>
         `;
@@ -1618,7 +1626,7 @@ import { filterCalendarEntries } from "./calendar-filters.js";
   function updateTypeMeta(entry) {
     if (entry.estimated) {
       return {
-        label: "预计更新",
+        label: entry.overdue ? '暂未更新' : "预计更新",
         icon: "clock",
       };
     }
@@ -1668,7 +1676,7 @@ import { filterCalendarEntries } from "./calendar-filters.js";
     return parts.join(" · ");
   }
 
-  function coverHtml(entry) {
+  function coverHtml(entry, index) {
     const coverUrl = safeImageUrl(entry.coverUrl);
     const coverSrc =
       window.DramaCover?.url(coverUrl, entry.seasonId) || coverUrl;
@@ -1680,7 +1688,7 @@ import { filterCalendarEntries } from "./calendar-filters.js";
           coverSrc
             ? `<img src="${escapeHtml(
                 coverSrc,
-              )}" ${coverAttributes} alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer">`
+              )}" ${coverAttributes} alt="" ${window.DramaCover?.priority?.(index) || 'loading="lazy"'} decoding="async" referrerpolicy="no-referrer">`
             : ""
         }
         <span class="calendar-entry__cover-fallback" data-cover-fallback ${
@@ -1711,13 +1719,15 @@ import { filterCalendarEntries } from "./calendar-filters.js";
       : title;
   }
 
-  function entryCardHtml(entry) {
+  function entryCardHtml(entry, index) {
     const type = entry.type === "update"
       ? updateTypeMeta(entry)
       : typeMeta(entry.type);
     const displayTitle = calendarEntryDisplayTitle(entry);
     const metaText = entryMetaText(entry);
     const linkUrl = safeLinkUrl(entry.detailUrl);
+    const subscription = state.dashboard?.subscriptions?.find(s=>s.id===entry.subscriptionId);
+    const titleMarkup = subscription ? '<button type="button" class="calendar-title-button" data-seasons="'+escapeHtml(subscription.id)+'">'+escapeHtml(displayTitle)+'</button>' : escapeHtml(displayTitle);
     const timeText =
       entry.estimated && entry.dateKey
         ? `预计 ${formatMonthDay(entry.dateKey)}${
@@ -1739,7 +1749,7 @@ import { filterCalendarEntries } from "./calendar-filters.js";
         )}${entry.estimated ? " calendar-entry--estimated" : ""}"
         aria-label="${escapeHtml(`${type.label}：${displayTitle}`)}"
       >
-        ${coverHtml(entry)}
+        ${coverHtml(entry, index)}
         <div class="calendar-entry__body">
           <div class="calendar-entry__topline">
             <span class="calendar-entry__type">
@@ -1754,9 +1764,7 @@ import { filterCalendarEntries } from "./calendar-filters.js";
                 : ""
             }
           </div>
-          <h3 class="calendar-entry__title">${escapeHtml(
-            displayTitle,
-          )}</h3>
+          <h3 class="calendar-entry__title">${titleMarkup}</h3>
           ${
             metaText
               ? `<p class="calendar-entry__meta">${escapeHtml(
@@ -1870,7 +1878,7 @@ import { filterCalendarEntries } from "./calendar-filters.js";
       ? `${pending.length} 项`
       : "";
     elements.pendingList.innerHTML = pending.length
-      ? pending.map(entryCardHtml).join("")
+      ? pending.map(entry => entryCardHtml(entry, 6)).join("")
       : "";
   }
 
@@ -1985,6 +1993,7 @@ import { filterCalendarEntries } from "./calendar-filters.js";
   }
 
   function switchView(view, { focus = false } = {}) {
+    if(view==='month')document.querySelector('#quick-range').value='';
     if (view !== "week" && view !== "month") {
       return;
     }
@@ -2023,6 +2032,7 @@ import { filterCalendarEntries } from "./calendar-filters.js";
   }
 
   function movePeriod(direction) {
+    document.querySelector('#quick-range').value='';
     state.selectedDate =
       state.view === "month"
         ? addMonthsClamped(state.selectedDate, direction)
@@ -2152,6 +2162,20 @@ import { filterCalendarEntries } from "./calendar-filters.js";
     return state.accountRefreshPromise;
   }
 
+  async function readCalendarEvents() {
+    const events = [];
+    const today=todayDateKey();
+    const range='&from='+addDays(today,-30)+'&until='+addDays(today,1);
+    let offset = 0;
+    do {
+      const page = await requestJson(`/api/logs?offset=${offset}&limit=${LOG_PAGE_SIZE}` + range);
+      events.push(...page.events);
+      if (!page.hasMore || !(page.nextOffset > offset)) break;
+      offset = page.nextOffset;
+    } while (true);
+    return { events };
+  }
+
   async function refreshCalendar({ silent = false, manual = false } = {}) {
     if (state.fetching) {
       return;
@@ -2171,17 +2195,11 @@ import { filterCalendarEntries } from "./calendar-filters.js";
 
     let shouldRefreshAccountSnapshotInBackground = false;
     try {
-      const offset = 0;
       const shouldRefreshAccount = !silent || !state.accountPayload;
-      const accountRequest = shouldRefreshAccount
-        ? loadAccountPayload()
-        : Promise.resolve({
-            payload: state.accountPayload,
-            warning: "",
-          });
+      const accountRequest = loadAccountPayload();
       const results = await Promise.allSettled([
         requestJson("/api/state"),
-        requestJson(`/api/logs?offset=${offset}&limit=${LOG_PAGE_SIZE}`),
+        readCalendarEvents(),
         accountRequest,
       ]);
       if (requestToken !== state.requestToken) {
@@ -2258,18 +2276,6 @@ import { filterCalendarEntries } from "./calendar-filters.js";
     }
   }
 
-  function handleListImageError(event) {
-    const image = event.target;
-    if (!(image instanceof HTMLImageElement)) {
-      return;
-    }
-    const fallback = image.nextElementSibling;
-    image.hidden = true;
-    if (fallback) {
-      fallback.hidden = false;
-    }
-  }
-
   elements.viewButtons.forEach((button) => {
     button.addEventListener("click", () => {
       switchView(button.dataset.calendarView, { focus: true });
@@ -2317,8 +2323,6 @@ import { filterCalendarEntries } from "./calendar-filters.js";
   });
   elements.weekStrip.addEventListener("keydown", handleCalendarKeydown);
   elements.monthGrid.addEventListener("keydown", handleCalendarKeydown);
-  elements.entryList.addEventListener("error", handleListImageError, true);
-  elements.pendingList.addEventListener("error", handleListImageError, true);
 
   window.setInterval(() => {
     if (
@@ -2339,5 +2343,29 @@ import { filterCalendarEntries } from "./calendar-filters.js";
   });
 
   render();
+  document.querySelector('#quick-range').onchange=e=>{
+    state.selectedDate=addDays(todayDateKey(),e.target.value==='tomorrow'?1:0);
+    switchView('week');
+  };
+  const panel=document.createElement('dialog');
+  panel.className='work-panel'; document.body.append(panel);
+  function openPanel(title,content){
+    panel.innerHTML='<header><strong>'+escapeHtml(title)+'</strong><button aria-label="关闭">×</button></header>'+content;
+    panel.querySelector('button').onclick=()=>panel.close();panel.showModal();
+  }
+  document.addEventListener('click',e=>{
+    const id=e.target.closest('[data-seasons]')?.dataset.seasons;
+    if(!id)return;
+    const s=state.dashboard.subscriptions.find(s=>s.id===id);
+    openPanel(s.title,s.seasons.map(x=>'<p>'+escapeHtml(x.title)+'<br>'+escapeHtml(x.progressLabel||x.episodeCount+' 集')+' '+escapeHtml(x.updateRule||'')+'</p>').join('')+s.discovery.unpublishedSeasons.map(x=>'<p>'+escapeHtml(x.title||s.title)+' · '+escapeHtml(x.scheduleText||x.scheduleDateKey||'待公布')+'</p>').join(''));
+  });
+  document.querySelector('#feed-link').onclick=()=>{
+    openPanel('订阅日历','<p>持有链接的人可读取未来更新安排。重新生成会使旧地址失效。</p><div class="tool-line"><button id="new-feed">生成新地址</button><button id="stop-feed">停用订阅</button></div><textarea readonly hidden></textarea>');
+    for(const b of panel.querySelectorAll('.tool-line button'))b.onclick=async()=>{
+      if(!confirm('确认'+b.textContent+'？'))return;
+      const out=panel.querySelector('textarea');out.hidden=false;
+      try{const {feed}=await requestJson('/api/workspace',{method:'POST',body:{action:'feed',enabled:b.id==='new-feed'}});out.value=feed?location.origin+'/calendar-feed/'+feed+'.ics':'已停用';out.select()}catch(e){out.value=e.message}
+    };
+  };
   void refreshCalendar();
 })();

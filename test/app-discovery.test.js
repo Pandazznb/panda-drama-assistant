@@ -100,6 +100,24 @@ function createService(responses, overrides = {}) {
   return { service, calls };
 }
 
+test("first-page cache merges concurrent requests and honors refresh and expiry", async () => {
+  let now = Date.now();
+  const items = [rawItem('7694653385668037657')];
+  const { service, calls } = createService(
+    Array.from({length: 4}, () => ({body: discoveryPayload({items})})),
+    {now: () => now},
+  );
+  await Promise.all([service.getDiscovery(), service.getDiscovery()]);
+  await service.getDiscovery();
+  assert.equal(calls.length, 1);
+  await service.getDiscovery({force:true});
+  await service.getDiscovery({selection:{genre:'comic_series'}});
+  assert.equal(calls.length, 3);
+  now += 120001;
+  await service.getDiscovery();
+  assert.equal(calls.length, 4);
+});
+
 test("AppDiscoveryService sends the official first-page filters and signature", async () => {
   const { service, calls } = createService([
     {

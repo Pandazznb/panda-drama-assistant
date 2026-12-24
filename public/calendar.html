@@ -25,6 +25,10 @@
       content="black-translucent"
     >
     <title>更新日历 · 短剧助手</title>
+    <link rel="modulepreload" href="/calendar-schedule.js">
+    <link rel="modulepreload" href="/calendar-events.js">
+    <link rel="modulepreload" href="/calendar-reservations.js">
+    <link rel="modulepreload" href="/calendar-filters.js">
     <script src="/theme.js"></script>
     <script src="/cover-image.js" defer></script>
     <script src="/scroll-controls.js" defer></script>
@@ -191,6 +195,10 @@
         aria-label="更新日历内容"
       >
         <header class="calendar-viewbar">
+          <div class="tool-line">
+            <select id="quick-range" aria-label="时间范围"><option value="">全部日期</option><option value="today">今天</option><option value="tomorrow">明天</option><option value="week">未来 7 天</option></select>
+            <button type="button" id="feed-link">订阅日历</button>
+          </div>
           <div class="calendar-viewbar__group">
             <div
               class="calendar-view-switch"

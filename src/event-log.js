@@ -266,11 +266,14 @@ export class EventLogStore {
     });
   }
 
-  async readPage({ offset = 0, limit = 200 } = {}) {
+  async readPage({ offset = 0, limit = 200, from, until } = {}) {
     await this.init();
     await this.appendQueue;
     await this.pruneExpiredFiles();
-    const events = [...this.eventsById.values()].sort((left, right) => {
+    const events = [...this.eventsById.values()].filter(event=>{
+      const time = Date.parse(event.createdAt);
+      return (!from || time >= from) && (!until || time < until);
+    }).sort((left, right) => {
       const timeDifference =
         (parseTimestamp(right.createdAt) || 0) -
         (parseTimestamp(left.createdAt) || 0);

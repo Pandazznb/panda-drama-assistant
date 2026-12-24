@@ -227,7 +227,7 @@
       : "集数待更新";
   }
 
-  function coverMarkup(item) {
+  function coverMarkup(item, index) {
     const coverUrl = safeHttpsUrl(item?.coverUrl);
     const coverSrc =
       window.DramaCover?.url(coverUrl, item?.seriesId) || coverUrl;
@@ -241,12 +241,12 @@
     }
     return `${fallback}<img class="ranking-item__cover-image" src="${escapeHtml(
       coverSrc,
-    )}" ${coverAttributes} alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer">`;
+    )}" ${coverAttributes} alt="" ${window.DramaCover?.priority?.(index) || 'loading="lazy"'} decoding="async" referrerpolicy="no-referrer">`;
   }
 
-  function coverLinkMarkup(item, title) {
+  function coverLinkMarkup(item, title, index) {
     const detailUrl = safeHttpsUrl(item?.detailUrl);
-    const cover = coverMarkup(item);
+    const cover = coverMarkup(item, index);
     if (!detailUrl) {
       return `<span class="ranking-item__cover" aria-hidden="true">${cover}</span>`;
     }
@@ -432,7 +432,7 @@
       </div>
     `;
     const detailUrl = safeHttpsUrl(item?.detailUrl);
-    const cover = coverLinkMarkup(item, title);
+    const cover = coverLinkMarkup(item, title, index);
     const titleMarkup = detailUrl
       ? `<h3><a href="${escapeHtml(detailUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(
           title,
@@ -706,18 +706,6 @@
       .map((item, index) => rowMarkup(item, index))
       .join("");
 
-    for (const image of elements.list.querySelectorAll(
-      ".ranking-item__cover-image",
-    )) {
-      const hideBrokenImage = () => {
-        image.hidden = true;
-        image.closest(".ranking-item__cover")?.classList.add("has-fallback");
-      };
-      image.addEventListener("error", hideBrokenImage, { once: true });
-      if (image.complete && image.naturalWidth === 0) {
-        hideBrokenImage();
-      }
-    }
   }
 
   function showToast(message, type = "success") {

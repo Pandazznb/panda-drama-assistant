@@ -186,6 +186,7 @@ export class UpstreamRequestScheduler {
     this.nextStartAt = 0;
     this.waiters = [];
     this.waiterSequence = 0;
+    this.metrics = { attempts: 0, failed: 0, limited: 0, durationMs: 0 };
     this.dispatchTimer = null;
   }
 
@@ -315,6 +316,7 @@ export class UpstreamRequestScheduler {
       let response;
       let requestError = null;
       await this.acquire({ priority });
+      const networkStart = this.now();
       try {
         result = await executeRequestAttempt(
           fetchImpl,
@@ -329,6 +331,10 @@ export class UpstreamRequestScheduler {
       } catch (error) {
         requestError = error;
       } finally {
+        this.metrics.attempts++;
+        this.metrics.durationMs += Math.max(0, this.now() - networkStart);
+        if (requestError || response?.status >= 400) this.metrics.failed++;
+        if (response?.status === 429) this.metrics.limited++;
         this.release();
       }
 

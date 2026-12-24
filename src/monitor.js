@@ -1693,6 +1693,7 @@ function restoreDiscoveryRemindersForSubscription(
   return restored;
 }
 
+import { Automation } from './automation.js';
 export class ReminderService {
   constructor({
     store,
@@ -1713,6 +1714,7 @@ export class ReminderService {
     requestScheduler = null,
   }) {
     this.store = store;
+    this.automation = new Automation(this);
     const resolvedAlbumSeriesBatch =
       fetchAlbumSeriesBatch ||
       (fetchAlbumSeries === fetchAlbumSeriesInfo
@@ -1765,6 +1767,7 @@ export class ReminderService {
       ? (input, options = {}) =>
           resolveShared(input, { ...options, requestScheduler })
       : resolveShared;
+    this.requestScheduler = requestScheduler;
     this.sendNotifications = sendNotifications;
     this.systemLog = systemLog;
     this.accountService = accountService;
@@ -2829,6 +2832,10 @@ export class ReminderService {
           activeReminderExpiryMs > nowMs
             ? new Date(activeReminderExpiryMs).toISOString()
             : null,
+        pinned: subscription.pinned,
+        watchGroup: subscription.watchGroup,
+        watchedEpisodes: subscription.watchedEpisodes,
+        deliveryIds: subscription.deliveryIds,
         lastWatchedAt: subscription.lastWatchedAt,
         createdAt: subscription.createdAt,
         updatedAt: subscription.updatedAt,
@@ -2969,6 +2976,11 @@ export class ReminderService {
     }
   }
 
+  skipRecentFinale(season, options, now) {
+    return options.trigger==='cron' && !options.forceDiscovery && season?.status==='completed' && !season.lastError &&
+      calendarDateKey(season.lastCheckedAt)===calendarDateKey(now);
+  }
+
   async prefetchSeriesProgress(subscriptions, options, now) {
     if (!options.latestSeasonOnly || !this.fetchSeriesProgressBatch) {
       return new Map();
@@ -2979,7 +2991,7 @@ export class ReminderService {
       now,
     )
       .map((subscription) => highestSeason(subscription.seasons))
-      .filter(Boolean);
+      .filter(season=>season && !this.skipRecentFinale(season,options,now));
     const seriesIds = [
       ...new Set(
         latestSeasons
@@ -3089,7 +3101,7 @@ export class ReminderService {
           });
           await this.flushDueNotificationsLocked();
         }
-        await this.recordCheckRun(result);
+        await this.recordCheckRun(result, [result]);
         await this.logCheckResult(result, {
           scope: "single",
           trigger: options.trigger || "manual",
@@ -3323,7 +3335,7 @@ export class ReminderService {
           ),
           results: entries.map(({ notificationEvents: _, ...entry }) => entry),
         };
-        await this.recordCheckRun(aggregate);
+        await this.recordCheckRun(aggregate, entries.map(e=>e.result||e), options.trigger==='scheduled-retry');
         await this.logCheckResult(aggregate, {
           scope: "batch",
           trigger: options.trigger || "manual",
@@ -3550,7 +3562,7 @@ export class ReminderService {
             0,
           ),
         };
-        await this.recordCheckRun(aggregate);
+        await this.recordCheckRun(aggregate, results);
         await this.logCheckResult(aggregate, {
           scope: "all",
           trigger: options.trigger || "manual",
@@ -3569,10 +3581,12 @@ export class ReminderService {
     });
   }
 
-  async recordCheckRun(result) {
+  async recordCheckRun(result, entries=[], retry=false) {
     const completedAt = this.now();
     const completedAtIso = completedAt.toISOString();
     await this.store.mutate((state) => {
+      this.automation.checked(state.settings.automation??={},entries,retry);
+      if(retry)return;
       const checkCron =
         state.settings.checkCron || DEFAULT_CHECK_CRON;
       const scheduledMs = resolveScheduledCheckMs(
@@ -3673,7 +3687,7 @@ export class ReminderService {
     const nowMs = checkedAt.getTime();
     const seasons = [...subscription.seasons];
     const latestSeason = highestSeason(seasons);
-    const seasonsToCheck =
+    let seasonsToCheck =
       latestSeasonOnly && latestSeason ? [latestSeason] : seasons;
     const shouldDiscover = shouldDiscoverSubscription(
       subscription,
@@ -3777,6 +3791,7 @@ export class ReminderService {
     const discoveryFallbackRequired = albumVerificationIncomplete;
     const recoveryDetailRequired =
       recommendationRecoveryDue || discoveryFallbackRequired;
+    if(latestSeasonOnly && !recoveryDetailRequired && this.skipRecentFinale(latestSeason,{trigger,forceDiscovery},checkedAt)) seasonsToCheck=[];
     const seasonResults = await mapWithConcurrency(
       seasonsToCheck,
       NETWORK_CONCURRENCY,
@@ -4356,10 +4371,8 @@ export class ReminderService {
     let notificationError = null;
     let deliveryResult = null;
     try {
-      const result = await this.sendNotifications(notificationSettings, {
-        ...message,
-        group: APP_NAME,
-      });
+      const result = await this.automation.send(state, immediateEvents, selected =>
+        mode === 'detailed' ? detailedCheckMessage(state, selected, subscriptionId) : batchCheckMessage(state, selected));
       deliveryResult = result;
       notified = result.delivered > 0;
       if (result.failed > 0) {
@@ -4470,15 +4483,10 @@ export class ReminderService {
     let deliveryResult = null;
     if (message) {
       try {
-        const result = await this.sendNotifications(
-          state.settings.notifications,
-          {
-            ...message,
-            group: APP_NAME,
-          },
-        );
+        const result = await this.automation.send(state, dueReminders,
+          selected => discoveryReminderCopy(state, selected, nowMs), {legacyRetry:true});
         deliveryResult = result;
-        notified = result.delivered > 0;
+        notified = result.delivered > 0 || result.handled;
         if (result.failed > 0) {
           notificationError = summarizeNotificationDelivery(result, {
             subject: "持续提醒",
@@ -4600,15 +4608,10 @@ export class ReminderService {
     let deliveryResult = null;
     if (message) {
       try {
-        const result = await this.sendNotifications(
-          state.settings.notifications,
-          {
-            ...message,
-            group: APP_NAME,
-          },
-        );
+        const result = await this.automation.send(state, dueNotifications,
+          selected => pendingNotificationCopy(state, selected), {legacyRetry:true});
         deliveryResult = result;
-        notified = result.delivered > 0;
+        notified = result.delivered > 0 || result.handled;
         if (result.failed > 0) {
           notificationError = summarizeNotificationDelivery(result, {
             subject: "汇总通知",
@@ -4708,9 +4711,14 @@ export class ReminderService {
     await this.flushDiscoveryReminders();
     await this.flushDueNotifications();
     await this.scheduleNext();
+    const run = () => this.automation.tick().catch(e=>console.error('后台任务失败',e.message));
+    this.automationTimer = setInterval(run, 60000);
+    this.automationTimer.unref();
+    if(this.automation.backup) await run();
   }
 
   stop() {
+    clearInterval(this.automationTimer);
     this.stopped = true;
     this.nextCheckAt = null;
     if (this.schedulerTimer) {

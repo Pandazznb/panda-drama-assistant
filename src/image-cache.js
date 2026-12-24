@@ -323,6 +323,7 @@ export class ImageCache {
     maxBytes = MAX_IMAGE_BYTES,
     now = () => new Date(),
     resolveSeriesCover = null,
+    memoryLimit = 64 * 1024 * 1024,
   } = {}) {
     if (!dataDir && !cacheDir) {
       throw new Error("封面缓存需要数据目录。");
@@ -336,6 +337,62 @@ export class ImageCache {
     this.now = now;
     this.resolveSeriesCover = resolveSeriesCover;
     this.inflight = new Map();
+    this.sources = new Map();
+    this.memory = new Map();
+    this.memoryLimit = memoryLimit;
+    this.memoryBytes = 0;
+    this.thumbnails = new Map();
+  }
+
+  rememberSources(items = []) {
+    for (const item of items) {
+      const id = normalizeSeriesId(item?.seriesId);
+      if (!id || !item.coverUrl) continue;
+      this.sources.delete(id);
+      this.sources.set(id, item.coverUrl);
+      if (this.sources.size > 5000) this.sources.delete(this.sources.keys().next().value);
+    }
+  }
+
+  forget(key) {
+    const entry = this.memory.get(key);
+    if (entry) this.memoryBytes -= entry.image.length;
+    this.memory.delete(key);
+  }
+
+  async thumbnail(key, sourceUrl, seriesId, refresh) {
+    const existing = this.thumbnails.get(key);
+    if (existing) {
+      if (!refresh || existing.refresh) return existing.task;
+      await existing.task.catch(() => {});
+      return this.thumbnail(key, sourceUrl, seriesId, true);
+    }
+    const hit = this.memory.get(key);
+    if (!refresh && hit) {
+      this.memory.delete(key);
+      this.memory.set(key, hit);
+      return { ...hit, cacheHit: true };
+    }
+    const file = cachePathFor(path.join(this.cacheDir, 'thumb-v1'), key);
+    const task = (async () => {
+      let result = !refresh && await this.readCached(file);
+      if (!result) {
+        const original = await this.get({url: sourceUrl, seriesId, refresh});
+        const image = await sharp(original.image, {limitInputPixels: 100_000_000})
+          .rotate().resize({width: 420, height: 630, fit: 'inside', withoutEnlargement: true})
+          .webp({quality: 82, effort: 3}).toBuffer();
+        const metadata = {contentType:'image/webp', cachedAt:this.now().toISOString()};
+        await this.writeCached(file, {image, metadata});
+        result = {...metadata, image, etag:hashText(image), cacheHit:false};
+      }
+      this.forget(key);
+      this.memory.set(key,result);
+      this.memoryBytes += result.image.length;
+      while (this.memoryBytes > this.memoryLimit && this.memory.size) this.forget(this.memory.keys().next().value);
+      return result;
+    })().finally(()=>this.thumbnails.delete(key));
+    this.thumbnails.set(key,{task,refresh});
+    return task;
   }
 
   async resolveCoverForSeries(seriesId) {
@@ -480,11 +537,11 @@ export class ImageCache {
     );
   }
 
-  async get({ url = "", seriesId = "", refresh = false } = {}) {
+  async get({ url = "", seriesId = "", refresh = false, thumb = false } = {}) {
     const normalizedSeriesId = normalizeSeriesId(seriesId);
     let sourceUrl = "";
     try {
-      sourceUrl = normalizeImageUrl(url);
+      sourceUrl = normalizeImageUrl(url || this.sources.get(normalizedSeriesId) || '');
     } catch (error) {
       if (!normalizedSeriesId) {
         throw error;
@@ -499,6 +556,7 @@ export class ImageCache {
     }
 
     const cacheKey = cacheKeyFor(sourceUrl, normalizedSeriesId);
+    if (thumb) return this.thumbnail(cacheKey, sourceUrl, normalizedSeriesId, refresh);
     const cachePath = cachePathFor(this.cacheDir, cacheKey);
     if (!refresh) {
       const cached = await this.readCached(cachePath);
@@ -516,6 +574,12 @@ export class ImageCache {
       sourceUrl,
       seriesId: normalizedSeriesId,
       cachePath,
+    }).then(async result => {
+      if (refresh) {
+        this.forget(cacheKey);
+        await fs.rm(cachePathFor(path.join(this.cacheDir, 'thumb-v1'), cacheKey), {force:true});
+      }
+      return result;
     }).finally(() => {
       this.inflight.delete(cacheKey);
     });

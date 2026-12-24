@@ -356,7 +356,7 @@
     return count > 0 ? `共 ${count} 集` : "集数待更新";
   }
 
-  function coverMarkup(item, title) {
+  function coverMarkup(item, title, index) {
     const coverUrl = safeHttpsUrl(item?.coverUrl);
     const coverSrc =
       window.DramaCover?.url(coverUrl, item?.seriesId) || coverUrl;
@@ -369,7 +369,7 @@
       coverSrc
         ? `<img class="discovery-card__cover-image" src="${escapeHtml(
             coverSrc,
-          )}" ${coverAttributes} alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer">`
+          )}" ${coverAttributes} alt="" ${window.DramaCover?.priority?.(index) || 'loading="lazy"'} decoding="async" referrerpolicy="no-referrer">`
         : ""
     }`;
     const detailUrl = safeHttpsUrl(item?.detailUrl);
@@ -426,7 +426,7 @@
     `;
   }
 
-  function cardMarkup(item) {
+  function cardMarkup(item, index) {
     const title = String(item?.title || "未命名短剧").trim() || "未命名短剧";
     const detailUrl = safeHttpsUrl(item?.detailUrl);
     const tags = (Array.isArray(item?.tags) ? item.tags : [])
@@ -458,7 +458,7 @@
       <article class="discovery-card" data-series-id="${escapeHtml(
         item?.seriesId || "",
       )}">
-        ${coverMarkup(item, title)}
+        ${coverMarkup(item, title, index)}
         <div class="discovery-card__body">
           <h3>${titleMarkup}</h3>
           ${introMarkup}
@@ -544,21 +544,6 @@
     `;
   }
 
-  function bindImageFallbacks() {
-    for (const image of elements.list.querySelectorAll(
-      ".discovery-card__cover-image",
-    )) {
-      const hideBrokenImage = () => {
-        image.hidden = true;
-        image.closest(".discovery-card__cover")?.classList.add("has-fallback");
-      };
-      image.addEventListener("error", hideBrokenImage, { once: true });
-      if (image.complete && image.naturalWidth === 0) {
-        hideBrokenImage();
-      }
-    }
-  }
-
   function renderResults() {
     elements.list.setAttribute(
       "aria-busy",
@@ -605,7 +590,6 @@
       elements.list.innerHTML = emptyMarkup();
     } else {
       elements.list.innerHTML = state.items.map(cardMarkup).join("");
-      bindImageFallbacks();
     }
 
     const showMore = state.loaded && (state.hasMore || state.loadingMore);
@@ -715,7 +699,7 @@
     state.loadMoreController = null;
   }
 
-  async function loadFirstPage({ clear = false, focus = null } = {}) {
+  async function loadFirstPage({ clear = false, focus = null, refresh = false } = {}) {
     abortLoads();
     const controller = new AbortController();
     state.loadController = controller;
@@ -759,6 +743,7 @@
         body: JSON.stringify({
           selection: state.selection,
           cursor: null,
+          refresh,
         }),
       });
       if (requestToken !== state.requestToken) {
@@ -1264,7 +1249,7 @@
   });
   elements.reset.addEventListener("click", resetFilters);
   elements.refresh.addEventListener("click", () => {
-    loadFirstPage({ clear: false });
+    loadFirstPage({ clear: false, refresh: true });
   });
   elements.loadMore.addEventListener("click", loadMore);
 

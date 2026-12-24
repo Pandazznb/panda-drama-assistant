@@ -23,11 +23,18 @@
     }
 
     const params = new URLSearchParams();
-    if (sourceUrl) {
+    if (sourceUrl && (!normalizedSeriesId || refresh)) {
       params.set("url", sourceUrl);
     }
     if (normalizedSeriesId) {
       params.set("seriesId", normalizedSeriesId);
+    }
+    params.set('thumb', '1');
+    if (normalizedSeriesId && !refresh) {
+      try {
+        const version = localStorage.getItem('cover-repair:' + normalizedSeriesId);
+        if (version) params.set('v', version);
+      } catch {}
     }
     if (refresh) {
       params.set("refresh", "1");
@@ -74,6 +81,7 @@
   }
 
   function showFallback(image) {
+    image.closest('.ranking-item__cover, .discovery-card__cover')?.classList.add('has-fallback');
     const fallback = fallbackFor(image);
     if (fallback) {
       fallback.hidden = false;
@@ -104,6 +112,14 @@
       return;
     }
     image.dataset.coverRetried = "true";
+    image.addEventListener('load', () => {
+      const id = image.dataset.coverSeriesId;
+      if (id) {
+        try {
+          localStorage.setItem('cover-repair:' + id, new URL(image.src).searchParams.get('v'));
+        } catch {}
+      }
+    }, {once:true});
     image.src = retryUrl;
   }
 
@@ -118,6 +134,9 @@
   );
 
   window.DramaCover = Object.freeze({
+    priority(index) {
+      return index < 6 ? 'loading="eager" fetchpriority="high"' : 'loading="lazy"';
+    },
     attributes,
     url,
   });

@@ -14371,3 +14371,29 @@ html:has(.synopsis-dialog[open]) {
     align-self: flex-start;
   }
 }
+
+.tool-line,.work-panel header,.work-panel label,.undo-bar {display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-block:10px}
+.tool-line :is(button,select),.work-panel :is(button,select,input:not([type=checkbox]),textarea),.undo-bar button {font:inherit;font-size:14px;color:var(--color-ink);background:var(--color-surface);border:1px solid var(--color-line);padding:7px 10px;border-radius:7px;max-width:100%;min-height:36px}
+.tool-line button:hover,.work-panel button:hover {border-color:var(--color-accent);color:var(--color-accent)}
+.work-panel{color:var(--color-ink);background:var(--color-surface);border:1px solid var(--color-line);border-radius:8px;width:min(500px,94%);max-height:85dvh;margin:auto;padding:0 18px 18px;overflow:auto;overflow-wrap:anywhere;font-size:14px}
+.work-panel::backdrop{background:#10131866}
+.work-panel header{position:sticky;top:0;justify-content:space-between;background:var(--color-surface);font-size:17px;padding-block:10px;margin:0;z-index:1}
+.work-panel :is(p,h4,details){padding-block:10px;margin:0;border-bottom:1px solid var(--color-line);line-height:1.6}
+.work-panel summary,.work-panel button,.tool-line button,.series-progress button{cursor:pointer}
+.work-panel :is(textarea,pre){width:100%;white-space:pre-wrap;font:inherit}
+.work-panel dl{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.work-panel dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
+.work-panel input[type=number]{width:80px;margin-left:auto}
+.work-panel button:not([type]){color:var(--color-accent);font-weight:600}
+.series-progress{font-size:13px;color:var(--color-muted);overflow-wrap:anywhere}
+.series-progress button,.calendar-title-button{font:inherit;background:none;color:inherit;border:0;padding:0;cursor:pointer;text-align:left}
+.series-progress button{color:var(--color-info);min-height:26px}
+.undo-bar{position:fixed;bottom:calc(20px + env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);background:var(--color-ink);color:var(--color-surface);padding:8px 14px;border-radius:8px;z-index:9999;width:max-content;max-width:92%;font-size:14px}
+
+@media (max-width: 520px) {
+  #library-controls { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)) auto auto; gap:5px; }
+  #library-controls > * { min-width:0; padding-inline:5px; font-size:13px; }
+}
+@media (max-width: 360px) {
+  #library-controls { grid-template-columns:repeat(2,minmax(0,1fr)); }
+}

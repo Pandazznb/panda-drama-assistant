@@ -421,11 +421,29 @@ export class AppDiscoveryService {
     this.pairs = pairs;
     this.userAgent = userAgent;
     this.now = now;
+    this.firstPages = new Map();
+    this.loading = new Map();
   }
 
-  async getDiscovery({ selection: rawSelection = {}, cursor: rawCursor = null } = {}) {
+  async getDiscovery({ selection: rawSelection = {}, cursor: rawCursor = null, force = false } = {}) {
     const selection = normalizeDiscoverySelection(rawSelection);
     const cursor = decodeDiscoveryCursor(rawCursor);
+    if (rawCursor) return this.fetchPage(selection, cursor);
+    const key = JSON.stringify(Object.entries(selection).sort());
+    const cached = this.firstPages.get(key);
+    if (!force && cached && this.now() < cached.expires) return cached.page;
+    if (this.loading.has(key)) return this.loading.get(key);
+    const loading = this.fetchPage(selection, cursor).then(page => {
+      this.firstPages.delete(key);
+      if (this.firstPages.size >= 32) this.firstPages.delete(this.firstPages.keys().next().value);
+      this.firstPages.set(key, {page, expires: this.now() + 120_000});
+      return page;
+    }).finally(() => this.loading.delete(key));
+    this.loading.set(key, loading);
+    return loading;
+  }
+
+  async fetchPage(selection, cursor) {
     const body = requestBody(selection, cursor);
     const bodyText = JSON.stringify(body);
     const identity =

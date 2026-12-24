@@ -60,6 +60,7 @@ export function createDefaultState() {
     version: STATE_VERSION,
     settings: {
       notifications: createDefaultNotificationSettings(),
+      automation: {},
       notificationTemplates: createDefaultNotificationTemplates(),
       checkCron: DEFAULT_CHECK_CRON,
       staleCompletionDays: DEFAULT_STALE_COMPLETION_DAYS,
@@ -766,6 +767,11 @@ function normalizeSubscription(subscription) {
       subscription.reminderEnabled !== false &&
       subscription.reminderMutedForCurrentUpdate === true,
     trackingPaused: subscription.trackingPaused === true,
+    pinned: subscription.pinned === true,
+    watchGroup: String(subscription.watchGroup || '').trim().slice(0, 32),
+    watchedEpisodes: Object.fromEntries(Object.entries(subscription.watchedEpisodes || {})
+      .filter(([id, count]) => /^[0-9]+$/.test(id) && Number.isSafeInteger(count) && count >= 0)),
+    deliveryIds: Array.isArray(subscription.deliveryIds) ? subscription.deliveryIds.filter(id => typeof id === 'string') : [],
     lastWatchedAt: parseTimestamp(subscription.lastWatchedAt)
       ? new Date(parseTimestamp(subscription.lastWatchedAt)).toISOString()
       : null,
@@ -952,6 +958,7 @@ export function normalizeState(input) {
         input.settings?.notifications,
         input.settings?.barkKey,
       ),
+      automation: input.settings?.automation || {},
       notificationTemplates: normalizeNotificationTemplates(
         input.settings?.notificationTemplates,
       ),
@@ -1503,6 +1510,17 @@ export class SqliteStateStore {
         throw error;
       }
     }
+  }
+
+  revision() {
+    return [this.db.prepare('PRAGMA data_version').get().data_version,
+      this.db.prepare('SELECT total_changes() AS n').get().n].join('-');
+  }
+
+  tracked() {
+    return this.enqueue(() => new Map(this.db.prepare(
+      'SELECT series_id, subscription_id FROM seasons ORDER BY position DESC'
+    ).all().map(row => [String(row.series_id), row.subscription_id])));
   }
 
   async read() {

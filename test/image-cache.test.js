@@ -46,6 +46,34 @@ function imageResponse(image) {
   });
 }
 
+test("剧季缩略图复用原图、合并请求，支持内存淘汰和强制修复", async (t) => {
+  const seriesId = '7694653385668037657';
+  const options = { seriesId, thumb: true };
+  const images = [await createPng(), await createPng('#223344')];
+  let downloads = 0;
+  const { cache, dataDir } = await createCache(t, {
+    fetchImpl: async () => imageResponse(images[downloads++]),
+    resolveSeriesCover: async () => { throw new Error('unexpected lookup'); },
+  });
+  cache.rememberSources([{seriesId, coverUrl: IMAGE_URL}]);
+  const [first, duplicate] = await Promise.all([cache.get(options),cache.get(options)]);
+  assert.equal(first.contentType, 'image/webp');
+  assert.equal(duplicate.etag, first.etag);
+  assert.equal(downloads, 1);
+  assert.deepEqual((await cache.get({seriesId})).image, images[0]);
+  const cold = new ImageCache({dataDir, memoryLimit: 1});
+  assert.equal((await cold.get(options)).etag, first.etag);
+  assert.equal(cold.memoryBytes, 0);
+  const file = path.join(cache.cacheDir,'thumb-v1','series-'+seriesId+'.cover');
+  await fs.writeFile(file, 'broken');
+  assert.equal((await cache.get(options)).etag, first.etag);
+  assert.equal((await cold.get(options)).etag, first.etag);
+  const fresh = await cache.get({...options,refresh:true});
+  assert.notEqual(fresh.etag, first.etag);
+  assert.equal((await cold.get(options)).etag, fresh.etag);
+  assert.equal(downloads, 2);
+});
+
 test("封面首次下载后永久命中本地缓存", async (t) => {
   const image = await createPng();
   let fetchCount = 0;

@@ -1079,6 +1079,23 @@ function escapeHtml(value) {
     .replaceAll("'", "&#039;");
 }
 
+function renderUpdateBadge(updatedSubscriptions, preserve = false) {
+  const hasUpdates = updatedSubscriptions.length > 0;
+  if (!hasUpdates && !preserve) appState.watchlistUpdateFilter = false;
+  const active = appState.watchlistUpdateFilter;
+  const button = elements.watchlistUpdateFilter;
+  button.disabled = !hasUpdates && !active;
+  button.classList.toggle('has-updates', hasUpdates);
+  button.classList.toggle('is-active', active);
+  button.setAttribute('aria-pressed', String(active));
+  button.title = (active ? '取消筛选' : '筛选') + '有更新的系列，共 ' + updatedSubscriptions.length + ' 部';
+  button.setAttribute('aria-label', button.title);
+  elements.watchlistUpdateFilterBadge.textContent = String(updatedSubscriptions.length);
+  elements.watchlistUpdateFilterBadge.hidden = !hasUpdates;
+  if (preserve && active) elements.watchlistSummary.textContent = elements.watchlistSummary.textContent.replace(/有更新 \d+ 部/, '有更新 ' + updatedSubscriptions.length + ' 部');
+  return active;
+}
+
 function safeHttpsUrl(value) {
   try {
     const url = new URL(String(value || ""));
@@ -1502,7 +1519,7 @@ function renderWatchlistSearchCandidate(subscription, index) {
       (season) => season.seriesId === subscription.latestSeasonId,
     ) || subscription.seasons?.[0];
   const latestUpdate = latestSubscriptionUpdate(subscription);
-  const coverUrl = safeHttpsUrl(subscription.coverUrl);
+  const coverUrl = safeHttpsUrl(latestSeason?.coverUrl || subscription.coverUrl);
   const coverSrc = coverImageUrl(coverUrl, latestSeason?.seriesId);
   const cover = coverSrc
     ? `<img class="watchlist-search-result__cover" src="${escapeHtml(
@@ -2826,7 +2843,7 @@ function updateWatchedButtonInPlace(subscriptionId, subscription) {
   return true;
 }
 
-function renderCover(coverUrl, title, seriesId = "") {
+function renderCover(coverUrl, title, seriesId = "", index = 6) {
   const safeCover = safeHttpsUrl(coverUrl);
   const coverSrc = coverImageUrl(safeCover, seriesId);
   if (coverSrc) {
@@ -2837,7 +2854,7 @@ function renderCover(coverUrl, title, seriesId = "") {
           seriesId,
         )} alt="${escapeHtml(
           title,
-        )}封面" width="78" height="104" loading="lazy" decoding="async" referrerpolicy="no-referrer">
+        )}封面" width="78" height="104" ${window.DramaCover?.priority?.(index) || 'loading="lazy"'} decoding="async" referrerpolicy="no-referrer">
         <div class="cover-placeholder" data-cover-fallback hidden>
           ${icon("tv")}
           <span class="sr-only">${escapeHtml(title)}没有封面</span>
@@ -2920,6 +2937,8 @@ function renderLatestSubscriptionUpdate(subscription) {
 
 function sortSubscriptionsByLatestUpdate(subscriptions) {
   return [...subscriptions].sort((left, right) => {
+    const order = library.compare(left, right);
+    if (order) return order;
     const leftLatest = latestSubscriptionUpdate(left);
     const rightLatest = latestSubscriptionUpdate(right);
     return (
@@ -2991,7 +3010,7 @@ function groupSubscriptionsByLatestUpdate(subscriptions) {
   const groups = [];
   const groupsByKey = new Map();
   for (const subscription of sortSubscriptionsByLatestUpdate(subscriptions)) {
-    const group = subscriptionUpdateGroup(subscription);
+    const group = library.group(subscription) || subscriptionUpdateGroup(subscription);
     let entry = groupsByKey.get(group.key);
     if (!entry) {
       entry = {
@@ -3010,6 +3029,7 @@ function renderSubscriptionGroups(
   subscriptions,
   { shownCount = subscriptions.length, totalCount = subscriptions.length } = {},
 ) {
+  let coverIndex = 0;
   const groupsMarkup = groupSubscriptionsByLatestUpdate(subscriptions)
     .map((group, index) => {
       const headingId = `subscription-group-${index}`;
@@ -3020,7 +3040,7 @@ function renderSubscriptionGroups(
             <span class="subscription-group__count">${group.subscriptions.length} 部</span>
           </h3>
           <div class="subscription-group__items">
-            ${group.subscriptions.map(renderSubscription).join("")}
+            ${group.subscriptions.map(s => renderSubscription(s, coverIndex++)).join("")}
           </div>
         </section>
       `;
@@ -3248,7 +3268,7 @@ function subscriptionSeasonContexts(subscription, latestSeason) {
   ];
 }
 
-function renderSubscription(subscription) {
+function renderSubscription(subscription, index) {
   const displayTitle = subscriptionDisplayTitle(subscription);
   const latestSeason =
     subscription.seasons.find(
@@ -3283,9 +3303,10 @@ function renderSubscription(subscription) {
       subscription.id,
     )}">
       ${renderCover(
-        subscription.coverUrl,
+        latestSeason?.coverUrl || subscription.coverUrl,
         displayTitle,
         latestSeason?.seriesId,
+        index,
       )}
       <div class="subscription-row__summary">
         <div class="subscription-row__header">
@@ -3337,6 +3358,7 @@ function renderSubscription(subscription) {
               `
               : ""
           }
+          ${library.row(subscription)}
         </div>
         <div class="status-group">
           ${statusMarkup(subscription.seriesStatus)}
@@ -3667,38 +3689,13 @@ function renderDashboard({ listMotion = "" } = {}) {
   const updatedSubscriptions = allSubscriptions.filter(
     (subscription) => subscription.hasUnreadUpdate === true,
   );
-  const hasUpdates = updatedSubscriptions.length > 0;
-  if (!hasUpdates) {
-    appState.watchlistUpdateFilter = false;
-  }
-  const filteringUpdates =
-    hasUpdates && appState.watchlistUpdateFilter === true;
-  elements.watchlistUpdateFilter.disabled = !hasUpdates;
-  elements.watchlistUpdateFilter.classList.toggle("has-updates", hasUpdates);
-  elements.watchlistUpdateFilter.classList.toggle(
-    "is-active",
-    filteringUpdates,
-  );
-  elements.watchlistUpdateFilter.setAttribute(
-    "aria-pressed",
-    String(filteringUpdates),
-  );
-  const filterLabel = hasUpdates
-    ? `${
-        filteringUpdates ? "取消筛选" : "筛选"
-      }有更新的系列，共 ${updatedSubscriptions.length} 部`
-    : "筛选有更新的系列，当前没有更新";
-  elements.watchlistUpdateFilter.setAttribute("aria-label", filterLabel);
-  elements.watchlistUpdateFilter.title = filterLabel;
-  elements.watchlistUpdateFilterBadge.textContent = String(
-    updatedSubscriptions.length,
-  );
-  elements.watchlistUpdateFilterBadge.hidden = !hasUpdates;
+  const filteringUpdates = renderUpdateBadge(updatedSubscriptions);
 
   const visibleSubscriptions = filteringUpdates
     ? updatedSubscriptions
     : allSubscriptions;
-  const searchMatches = watchlistSearchMatches(visibleSubscriptions);
+  library.refreshGroups(allSubscriptions);
+  const searchMatches = watchlistSearchMatches(visibleSubscriptions.filter(library.matches));
   const subscriptions = sortSubscriptionsByLatestUpdate(
     searchMatches.map((match) => match.subscription),
   );
@@ -3881,12 +3878,24 @@ async function loadDashboard({
     setPageBusy(true);
   }
   try {
-    const dashboard = await requestJson("/api/state", {
+    const since = background && refreshState.version;
+    const dashboard = await requestJson(since ? '/api/state?since=' + encodeURIComponent(since) : '/api/state', {
       method: "GET",
       timeoutMs: DASHBOARD_REQUEST_TIMEOUT_MS,
     });
     if (requestSequence !== refreshState.requestSequence) {
       return false;
+    }
+    if (dashboard.unchanged) {
+      library.refreshDates();
+      return true;
+    }
+    refreshState.version = dashboard.version;
+    delete dashboard.version;
+    if (dashboard.order) {
+      const byId = new Map([...appState.dashboard.subscriptions, ...dashboard.subscriptions].map(item => [item.id, item]));
+      dashboard.subscriptions = dashboard.order.map(id => byId.get(id));
+      delete dashboard.order;
     }
     const nextFingerprint = dashboardFingerprint(dashboard);
     const hasChanged =
@@ -7502,7 +7511,7 @@ elements.watchlistUpdateFilter.addEventListener("click", () => {
   const hasUpdates = (appState.dashboard?.subscriptions || []).some(
     (subscription) => subscription.hasUnreadUpdate === true,
   );
-  if (!hasUpdates) {
+  if (!hasUpdates && !appState.watchlistUpdateFilter) {
     return;
   }
   appState.watchlistUpdateFilter = !appState.watchlistUpdateFilter;
@@ -7659,12 +7668,14 @@ elements.subscriptionList.addEventListener("click", async (event) => {
         (item) => item.id === subscriptionId,
       );
       if (currentSubscription) {
+        appState.dashboardRefresh.requestSequence++;
         currentSubscription.hasUnreadUpdate =
           payload.result?.hasUnreadUpdate === true;
         if (Object.hasOwn(payload.result || {}, "lastWatchedAt")) {
           currentSubscription.lastWatchedAt =
             payload.result.lastWatchedAt || null;
         }
+        renderUpdateBadge(appState.dashboard.subscriptions.filter(item => item.hasUnreadUpdate), true);
         appState.dashboardRefresh.fingerprint =
           dashboardFingerprint(appState.dashboard);
         updated = updateWatchedButtonInPlace(
@@ -10686,14 +10697,8 @@ elements.deleteForm.addEventListener("submit", async (event) => {
   setFormFeedback(elements.deleteFeedback);
   setButtonBusy(elements.deleteSubmit, true, "正在删除…");
   try {
-    const payload = await requestJson(
-      `/api/subscriptions/${encodeURIComponent(appState.activeSubscriptionId)}`,
-      { method: "DELETE" },
-    );
     closeDialog(elements.deleteDialog);
-    showToast(payload.message);
-    await loadDashboard({ silent: true });
-    elements.watchlistTitle.focus();
+    library.delayDelete([appState.activeSubscriptionId]);
   } catch (error) {
     setFormFeedback(elements.deleteFeedback, error.message);
   } finally {
@@ -10744,6 +10749,8 @@ window.addEventListener("pagehide", () => {
 
 resetSeriesSearch();
 renderAccessIdentity();
+import { createLibrary } from './workspace.js';
+const library = createLibrary({ requestJson, escapeHtml, showToast, renderDashboard, loadDashboard, appState });
 void loadAccessSecurityStatus();
 void loadDashboard().then(() => {
   scheduleDashboardRefresh();
